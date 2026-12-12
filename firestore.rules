@@ -1,0 +1,231 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'ayuismaalabibbah@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'category', 'tagline', 'description',
+          'deliveryType', 'warrantyDays', 'startingPrice', 'stockCount',
+          'isActive', 'isFeatured', 'plans', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'category', 'tagline', 'description',
+          'imageUrl', 'accentColor', 'deliveryType', 'warrantyDays',
+          'startingPrice', 'stockCount', 'isActive', 'isFeatured',
+          'plans', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.category is string && data.category in ['Streaming', 'Musik & Audio', 'AI & Produktivitas', 'Desain & Kreatif', 'Utilitas & Cloud']
+        && data.tagline is string && data.tagline.size() >= 2 && data.tagline.size() <= 180
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 1200
+        && (!data.keys().hasAny(['imageUrl']) || (data.imageUrl is string && data.imageUrl.size() <= 500))
+        && (!data.keys().hasAny(['accentColor']) || (data.accentColor is string && data.accentColor.size() <= 24))
+        && data.deliveryType is string && data.deliveryType in ['Akun Private', 'Akun Sharing', 'Invite Email', 'Lisensi Resmi']
+        && data.warrantyDays is number && data.warrantyDays >= 0 && data.warrantyDays <= 3650
+        && data.startingPrice is number && data.startingPrice >= 0 && data.startingPrice <= 100000000
+        && data.stockCount is number && data.stockCount >= 0 && data.stockCount <= 100000
+        && data.isActive is bool
+        && data.isFeatured is bool
+        && data.plans is list && data.plans.size() >= 1 && data.plans.size() <= 6
+        && data.plans[0] is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStockItem(data) {
+      return data.keys().hasAll([
+          'id', 'productId', 'planLabel', 'accountIdentifier',
+          'accountSecret', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'productId', 'planLabel', 'accountIdentifier',
+          'accountSecret', 'notes', 'status', 'assignedOrderId',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.productId)
+        && data.planLabel is string && data.planLabel.size() >= 1 && data.planLabel.size() <= 80
+        && data.accountIdentifier is string && data.accountIdentifier.size() >= 2 && data.accountIdentifier.size() <= 160
+        && data.accountSecret is string && data.accountSecret.size() >= 2 && data.accountSecret.size() <= 200
+        && (!data.keys().hasAny(['notes']) || (data.notes is string && data.notes.size() <= 400))
+        && (!data.keys().hasAny(['assignedOrderId']) || (data.assignedOrderId is string && data.assignedOrderId.size() <= 128))
+        && data.status is string && data.status in ['available', 'assigned', 'revoked']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'id', 'referenceId', 'customerUid', 'customerName',
+          'customerEmail', 'customerWhatsapp', 'items', 'totalAmount',
+          'status', 'paymentGateway', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'referenceId', 'customerUid', 'customerName',
+          'customerEmail', 'customerWhatsapp', 'items', 'totalAmount',
+          'status', 'paymentGateway', 'payUrl', 'deliverySummary',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.referenceId)
+        && isValidId(data.customerUid)
+        && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100
+        && data.customerEmail is string && data.customerEmail.size() >= 3 && data.customerEmail.size() <= 160
+        && data.customerWhatsapp is string && data.customerWhatsapp.size() >= 6 && data.customerWhatsapp.size() <= 30
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 20
+        && data.items[0] is map
+        && data.totalAmount is number && data.totalAmount > 0 && data.totalAmount <= 500000000
+        && data.status is string && data.status in ['pending', 'paid', 'completed', 'expired', 'failed', 'cancelled']
+        && data.paymentGateway == 'borderpay'
+        && (!data.keys().hasAny(['payUrl']) || (data.payUrl is string && data.payUrl.size() <= 500))
+        && (!data.keys().hasAny(['deliverySummary']) || (data.deliverySummary is string && data.deliverySummary.size() <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!data.keys().hasAny(['displayName']) || (data.displayName is string && data.displayName.size() <= 100))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStoreSettings(data) {
+      return data.keys().hasAll(['storeName', 'whatsappSupport', 'updatedAt'])
+        && data.keys().hasOnly(['storeName', 'whatsappSupport', 'announcement', 'updatedAt'])
+        && data.storeName is string && data.storeName.size() >= 2 && data.storeName.size() <= 80
+        && data.whatsappSupport is string && data.whatsappSupport.size() >= 6 && data.whatsappSupport.size() <= 30
+        && (!data.keys().hasAny(['announcement']) || (data.announcement is string && data.announcement.size() <= 200))
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Products Catalog (Active items readable publicly; Admin full access)
+    match /products/{productId} {
+      allow get: if isValidId(productId) && (existing().isActive == true || isAdmin());
+      allow list: if existing().isActive == true || isAdmin();
+      allow create: if isValidId(productId) && isAdmin() && isValidProduct(incoming())
+        && incoming().id == productId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(productId) && isAdmin() && isValidProduct(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(productId) && isAdmin();
+    }
+
+    // 2. Digital Account Stock Inventory (Strictly Admin-only)
+    match /stock_items/{stockId} {
+      allow get: if isValidId(stockId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(stockId) && isAdmin() && isValidStockItem(incoming())
+        && incoming().id == stockId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(stockId) && isAdmin() && isValidStockItem(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(stockId) && isAdmin();
+    }
+
+    // 3. Orders (Owner-scoped or Admin-scoped, with Terminal State Locking)
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isVerifiedUser() && (existing().customerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (existing().customerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(orderId) && isVerifiedUser() && isValidOrder(incoming())
+        && incoming().id == orderId
+        && incoming().customerUid == request.auth.uid
+        && incoming().status == 'pending'
+        && !incoming().keys().hasAny(['deliverySummary'])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(orderId) && isVerifiedUser() && isValidOrder(incoming())
+        && incoming().id == existing().id
+        && incoming().referenceId == existing().referenceId
+        && incoming().customerUid == existing().customerUid
+        && incoming().totalAmount == existing().totalAmount
+        && incoming().items == existing().items
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().customerUid == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status in ['pending', 'expired', 'failed', 'cancelled']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'payUrl', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // 4. Admins Registry
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(adminId) && isAdmin() && isValidAdminUser(incoming())
+        && incoming().uid == adminId
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(adminId) && isAdmin() && isValidAdminUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(adminId) && isAdmin();
+    }
+
+    // 5. Public Store Settings
+    match /store_settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if isAdmin();
+      allow create: if isValidId(settingId) && isAdmin() && isValidStoreSettings(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId) && isAdmin() && isValidStoreSettings(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(settingId) && isAdmin();
+    }
+
+    // 6. Connection Health Check
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+  }
+}
