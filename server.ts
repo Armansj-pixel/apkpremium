@@ -25,7 +25,7 @@ const firebaseProjectId = fs.existsSync(firebaseConfigPath)
   : '';
 const ADMIN_EMAIL = 'ayuismaalabibbah@gmail.com';
 
-const registry = new BorderpayOrderRegistry(path.resolve(__dirname, 'data', 'orders.json'));
+const registry = new BorderpayOrderRegistry(path.resolve(__dirname, '.runtime', 'orders.json'));
 const borderpay = createBorderpayHandlers(
   () => ({
     apiKey: process.env.BORDERPAY_API_KEY || '',
