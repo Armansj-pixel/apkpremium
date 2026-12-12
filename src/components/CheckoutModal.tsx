@@ -76,8 +76,22 @@ export function CheckoutModal({
         const data = await res.json();
         const latest: StoreOrder | undefined = data.order;
         if (latest && (latest.status === 'paid' || latest.status === 'completed')) {
-          setOrder(latest);
-          onOrderUpdated(latest);
+          const merged: StoreOrder = {
+            ...order,
+            ...latest,
+            customerName:
+              latest.customerName && latest.customerName !== 'Pelanggan Borderpay'
+                ? latest.customerName
+                : order.customerName,
+            customerWhatsapp:
+              latest.customerWhatsapp && latest.customerWhatsapp !== '-'
+                ? latest.customerWhatsapp
+                : order.customerWhatsapp,
+            items: latest.items.length > 0 ? latest.items : order.items,
+            totalAmount: latest.totalAmount > 0 ? latest.totalAmount : order.totalAmount,
+          };
+          setOrder(merged);
+          onOrderUpdated(merged);
           setStep('paid');
         }
       } catch {
@@ -164,10 +178,24 @@ export function CheckoutModal({
       const res = await fetch(`/api/payments/status/${encodeURIComponent(order.referenceId)}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal memeriksa status');
-      const updatedOrder: StoreOrder = data.order;
-      setOrder(updatedOrder);
-      onOrderUpdated(updatedOrder);
-      if (updatedOrder.status === 'paid' || updatedOrder.status === 'completed') {
+      const latest: StoreOrder = data.order;
+      const merged: StoreOrder = {
+        ...order,
+        ...latest,
+        customerName:
+          latest.customerName && latest.customerName !== 'Pelanggan Borderpay'
+            ? latest.customerName
+            : order.customerName,
+        customerWhatsapp:
+          latest.customerWhatsapp && latest.customerWhatsapp !== '-'
+            ? latest.customerWhatsapp
+            : order.customerWhatsapp,
+        items: latest.items.length > 0 ? latest.items : order.items,
+        totalAmount: latest.totalAmount > 0 ? latest.totalAmount : order.totalAmount,
+      };
+      setOrder(merged);
+      onOrderUpdated(merged);
+      if (merged.status === 'paid' || merged.status === 'completed') {
         setStep('paid');
       }
     } catch (err) {

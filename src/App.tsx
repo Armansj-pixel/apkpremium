@@ -170,9 +170,23 @@ export default function App() {
     if (!updated) return null;
 
     setLocalOrders((prev) => {
-      const exists = prev.some((o) => o.referenceId === updated.referenceId);
-      if (exists) {
-        return prev.map((o) => (o.referenceId === updated.referenceId ? updated : o));
+      const existing = prev.find((o) => o.referenceId === updated.referenceId);
+      if (existing) {
+        const merged: StoreOrder = {
+          ...existing,
+          ...updated,
+          customerName:
+            updated.customerName && updated.customerName !== 'Pelanggan Borderpay'
+              ? updated.customerName
+              : existing.customerName,
+          customerWhatsapp:
+            updated.customerWhatsapp && updated.customerWhatsapp !== '-'
+              ? updated.customerWhatsapp
+              : existing.customerWhatsapp,
+          items: updated.items.length > 0 ? updated.items : existing.items,
+          totalAmount: updated.totalAmount > 0 ? updated.totalAmount : existing.totalAmount,
+        };
+        return prev.map((o) => (o.referenceId === updated.referenceId ? merged : o));
       }
       return [updated, ...prev];
     });

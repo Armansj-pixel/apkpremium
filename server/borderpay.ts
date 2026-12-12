@@ -6,11 +6,11 @@ import type {
   OrderItem,
   OrderStatus,
   StoreOrder,
-} from '../src/types/store.ts';
+} from '../src/types/store';
 import {
   mapBorderpayStatusToOrderStatus,
   validateCheckoutInput,
-} from '../src/utils/commerce.ts';
+} from '../src/utils/commerce';
 
 export interface BorderpayConfig {
   apiKey: string;
@@ -312,11 +312,35 @@ export function createBorderpayHandlers(
         });
         if (res.ok) {
           const json = (await res.json()) as {
-            data?: Array<{ reference_id?: string; status?: string }>;
+            data?: Array<{ reference_id?: string; status?: string; amount?: number }>;
           };
           const matched = json.data?.find((item) => item.reference_id === referenceId);
           if (matched?.status) {
-            return registry.applyGatewayStatus(referenceId, matched.status);
+            const updated = registry.applyGatewayStatus(referenceId, matched.status);
+            if (updated) return updated;
+
+            const mappedStatus = mapBorderpayStatusToOrderStatus(matched.status);
+            const nowIso = new Date().toISOString();
+            const fallbackOrder: StoreOrder = {
+              id: referenceId,
+              referenceId,
+              customerUid: 'guest',
+              customerName: 'Pelanggan Borderpay',
+              customerWhatsapp: '-',
+              items: [],
+              totalAmount: Number(matched.amount ?? 0),
+              status: mappedStatus,
+              paymentGateway: 'borderpay',
+              gatewayMode: mode,
+              deliverySummary:
+                mappedStatus === 'paid'
+                  ? 'Pembayaran lunas terkonfirmasi via Borderpay.id. Pesanan diteruskan ke admin untuk pengiriman akun via WhatsApp.'
+                  : undefined,
+              createdAtIso: nowIso,
+              updatedAtIso: nowIso,
+            };
+            registry.save(fallbackOrder);
+            return fallbackOrder;
           }
         }
       } catch {
@@ -325,6 +349,60 @@ export function createBorderpayHandlers(
     }
 
     return existing;
+  }
+
+  async function syncAllGatewayStatuses(): Promise<StoreOrder[]> {
+    const cfg = configProvider();
+    const mode = getGatewayMode(cfg.apiKey);
+
+    if (mode !== 'preview') {
+      try {
+        const res = await fetch(`${BASE_URL}/payments`, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${cfg.apiKey}`,
+          },
+          signal: AbortSignal.timeout(10000),
+        });
+        if (res.ok) {
+          const json = (await res.json()) as {
+            data?: Array<{ reference_id?: string; status?: string; amount?: number }>;
+          };
+          for (const item of json.data || []) {
+            if (!item.reference_id || !item.status) continue;
+            const existing = registry.get(item.reference_id);
+            if (existing) {
+              registry.applyGatewayStatus(item.reference_id, item.status);
+            } else {
+              const mappedStatus = mapBorderpayStatusToOrderStatus(item.status);
+              const nowIso = new Date().toISOString();
+              registry.save({
+                id: item.reference_id,
+                referenceId: item.reference_id,
+                customerUid: 'guest',
+                customerName: 'Pelanggan Borderpay',
+                customerWhatsapp: '-',
+                items: [],
+                totalAmount: Number(item.amount ?? 0),
+                status: mappedStatus,
+                paymentGateway: 'borderpay',
+                gatewayMode: mode,
+                deliverySummary:
+                  mappedStatus === 'paid'
+                    ? 'Pembayaran lunas terkonfirmasi via Borderpay.id. Pesanan diteruskan ke admin untuk pengiriman akun via WhatsApp.'
+                    : undefined,
+                createdAtIso: nowIso,
+                updatedAtIso: nowIso,
+              });
+            }
+          }
+        }
+      } catch {
+        // Return cached registry list if upstream request fails transiently
+      }
+    }
+
+    return registry.listAll();
   }
 
   async function simulatePayment(referenceId: string): Promise<StoreOrder | undefined> {
@@ -371,7 +449,30 @@ export function createBorderpayHandlers(
       return { statusCode: 400 };
     }
 
-    const updated = registry.applyGatewayStatus(referenceId, statusFromBody);
+    let updated = registry.applyGatewayStatus(referenceId, statusFromBody);
+    if (!updated) {
+      const mappedStatus = mapBorderpayStatusToOrderStatus(statusFromBody);
+      const nowIso = new Date().toISOString();
+      updated = {
+        id: referenceId,
+        referenceId,
+        customerUid: 'guest',
+        customerName: 'Pelanggan Borderpay',
+        customerWhatsapp: '-',
+        items: [],
+        totalAmount: Number(body.amount ?? 0),
+        status: mappedStatus,
+        paymentGateway: 'borderpay',
+        gatewayMode: getGatewayMode(cfg.apiKey),
+        deliverySummary:
+          mappedStatus === 'paid'
+            ? 'Pembayaran lunas terkonfirmasi via Borderpay.id. Pesanan diteruskan ke admin untuk pengiriman akun via WhatsApp.'
+            : undefined,
+        createdAtIso: nowIso,
+        updatedAtIso: nowIso,
+      };
+      registry.save(updated);
+    }
     return { statusCode: 200, order: updated };
   }
 
@@ -379,6 +480,7 @@ export function createBorderpayHandlers(
     registry,
     createPayment,
     checkPaymentStatus,
+    syncAllGatewayStatuses,
     simulatePayment,
     handleWebhook,
   };
